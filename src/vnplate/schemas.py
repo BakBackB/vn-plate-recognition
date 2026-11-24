@@ -21,12 +21,18 @@ class Detection:
     """Stage 1 output: one plate found in the image."""
     corners: np.ndarray          # (4, 2) float32, ORIGINAL image pixels, any order
     conf: float                  # detector confidence in [0, 1]
+    # Layout implied by the detector class (BSD -> one_row, BSV -> two_row via
+    # detector.class_layouts in config). None = unknown -> Stage 2 falls back
+    # to the aspect-ratio rule.
+    layout: Optional[str] = None
 
     def __post_init__(self) -> None:
         self.corners = np.asarray(self.corners, dtype=np.float32)
         if self.corners.shape != (4, 2):
             raise ValueError(f"corners must be (4, 2), got {self.corners.shape}")
         self.conf = float(self.conf)
+        if self.layout is not None and self.layout not in LAYOUTS:
+            raise ValueError(f"unknown layout: {self.layout!r}")
 
 
 @dataclass
