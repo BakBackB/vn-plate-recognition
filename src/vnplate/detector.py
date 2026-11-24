@@ -1,7 +1,7 @@
 """detector.py — Stage 1: find license plates as 4-corner quadrilaterals (D1)."""
 from __future__ import annotations
 
-from typing import Any, List
+from typing import Any, List, Optional
 
 import numpy as np
 
@@ -33,6 +33,33 @@ def _to_numpy(x: Any) -> np.ndarray:
     return np.asarray(x)
 
 
+def _class_layouts(result: Any, n: int, cfg: DetectorConfig) -> List[Optional[str]]:
+    """Layout hint per detection from the predicted class (BSD/BSV).
+
+    Class id -> class name (`result.names`) -> layout (`cfg.class_layouts`).
+    Anything unknown (model without classes, unmapped name) gives None, so
+    Stage 2 falls back to the aspect-ratio rule.
+    """
+    none: List[Optional[str]] = [None] * n
+    obb = getattr(result, "obb", None)
+    cls = getattr(obb, "cls", None)
+    names = getattr(result, "names", None)
+    if cls is None or names is None:
+        return none
+    ids = _to_numpy(cls).reshape(-1)
+    if len(ids) != n:
+        return none
+    layouts: List[Optional[str]] = []
+    for i in ids:
+        i = int(i)
+        if isinstance(names, dict):
+            name = names.get(i)
+        else:
+            name = names[i] if 0 <= i < len(names) else None
+        layouts.append(cfg.class_layouts.get(name))
+    return layouts
+
+
 def _predict(model: Any, image: np.ndarray, cfg: DetectorConfig, device: str) -> Any:
     return model.predict(image, imgsz=cfg.imgsz, conf=cfg.conf_threshold,
                          device=device, agnostic_nms=cfg.agnostic_nms,
@@ -55,7 +82,8 @@ def detect_plates(image: np.ndarray, model: Any, cfg: DetectorConfig) -> List[De
     """Detect plates in a BGR image.
 
     Returns Detections with corners in ORIGINAL image pixels (order unspecified;
-    Stage 2 orders them), sorted by confidence descending. Plates whose
+    Stage 2 orders them) and a layout hint from the BSD/BSV class, sorted by
+    confidence descending. Plates whose
     quadrilateral area is below `cfg.min_area_px` are skipped as unreadable.
     """
     if (not isinstance(image, np.ndarray) or image.size == 0
@@ -71,12 +99,13 @@ def detect_plates(image: np.ndarray, model: Any, cfg: DetectorConfig) -> List[De
         result = _predict(model, image, cfg, "cpu")   # §11: mps -> cpu fallback
 
     quads, confs = _extract_quads(result)
+    layouts = _class_layouts(result, len(quads), cfg)
     detections: List[Detection] = []
-    for quad, score in zip(quads, confs):
+    for quad, score, layout in zip(quads, confs, layouts):
         if not np.all(np.isfinite(quad)):
             continue
         if polygon_area(quad) < cfg.min_area_px:
             continue
-        detections.append(Detection(corners=quad, conf=float(score)))
+        detections.append(Detection(corners=quad, conf=float(score), layout=layout))
     detections.sort(key=lambda d: d.conf, reverse=True)
     return detections
