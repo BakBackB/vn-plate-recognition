@@ -5,6 +5,9 @@ detector:
   min_area_px: 400            # ignore plates too small to read
   device: auto                # (addition) auto -> mps if available else cpu
   agnostic_nms: true          # (addition) merge overlapping BSD/BSV boxes into one
+  class_layouts:              # (addition) detector class -> layout, used by Stage 2
+    BSD: one_row              # biển số dài  (long, one row)
+    BSV: two_row              # biển số vuông (square, two rows)
   train:                      # (addition) used only by scripts/train_detector.py
     pretrained: yolov8n-obb.pt
     data: configs/plate_data_resplit.yaml
@@ -28,8 +31,14 @@ preprocess:
 
 recognizer:
   alphabet: "0123456789ABCDEFGHKLMNPRSTUVXYZ-."
-  row_height: 48
-  border_pad: 6
+  row_height: 48              # engine "recognize" only
+  border_pad: 6               # engine "recognize" only
+  engine: readtext            # (addition) readtext (EasyOCR detector+recognizer) | recognize
+  variants: [plain, deskew, deskew_clean]   # (addition) tried per plate, best reading kept
+  deskew: {max_shear: 0.4, step: 0.05}      # (addition)
+  head_len: [3, 4]            # (addition) plausible length without '-' '.': province+series
+  number_len: [4, 5]          # (addition) plausible length of the number
+  min_sharpness: 0.0          # (addition) Laplacian variance gate on the rect; 0 = off
 
 postprocess:
   series_letters: "ABCDEFGHKLMNPRSTUVXYZ"
