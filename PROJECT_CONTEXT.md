@@ -3,8 +3,8 @@
 > Single source of truth for the project. Derived from `Project_Proposal.pdf` and kept in sync with the code.
 > Use this file as context when implementing or reviewing any module.
 > Course: Artificial Intelligence · Student: Trần Minh Phúc
-> Environment: macOS (Intel Core i7-4750HQ, no Apple GPU), VS Code, Python 3.9, venv. Heavy training runs on Google Colab (Tesla T4).
-> Repository: `BakBackB/vn-plate-recognition` (branch `main`) · Last updated: 2026-11-20
+> Environment: macOS Big Sur (Intel Core i7-4750HQ, no Apple GPU), VS Code, Python 3.9, venv. Heavy detector training runs on Google Colab (Tesla T4). OCR inference is performed locally using EasyOCR because EasyOCR no longer supports this development environment.
+> Repository: `BakBackB/vn-plate-recognition` (branch `main`) · Last updated: 2026-11-21
 > Code comments cite sections by number (§7.6, §11, ...); keep section numbers stable.
 
 ## Status
@@ -36,7 +36,7 @@ A four-stage ALPR pipeline designed for Vietnamese plates:
 
 1. **Detect** — YOLOv8-OBB finds each plate as a 4-corner quadrilateral.
 2. **Preprocess** — OpenCV rectifies (perspective warp), classifies layout (one-row / two-row), normalises contrast and polarity.
-3. **Read** — PaddleOCR (recognition-only, CRNN/SVTR + CTC) reads each row separately.
+3. **Read** — EasyOCR (recognition-only, CRNN/SVTR + CTC) reads each row separately.
 4. **Post-process** — regex grammar + position-aware character correction → validated plate such as `59X1-123.45`.
 
 ```
@@ -69,17 +69,19 @@ source .venv/bin/activate
 python -m pip install --upgrade pip
 pip install "numpy<2"                      # pin numpy first
 pip install torch torchvision
-pip install "ultralytics>=8.1,<9" opencv-python pyyaml pytest
-pip install paddlepaddle==2.6.2 paddleocr==2.7.3
+pip install "ultralytics>=8.1,<9" pyyaml pytest
+pip install easyocr
 pip freeze > requirements.txt
 ```
 
 Notes:
-- VS Code: *Python: Select Interpreter* → `.venv/bin/python`.
-- The development machine is an Intel Mac (Core i7-4750HQ): `torch.backends.mps` is not available, so `device: auto` resolves to `cpu`. Full detector training runs on Google Colab (§14); the local machine is used for smoke runs, inference and tests. PaddlePaddle runs on CPU on macOS.
-- If pip reports an OpenCV conflict: `pip install paddleocr==2.7.3 --no-deps`, then add missing deps by hand. Test in a fresh venv before freezing.
+
+- VS Code: Python interpreter → .venv/bin/python
+- The development machine is an Intel Mac running macOS Big Sur.
+- EasyOCR was originally selected during project design but is no longer supported on this platform.
+- EasyOCR is therefore used as the Stage 3 OCR backend while keeping the remainder of the OCR pipeline unchanged.
 - Python 3.9: use `Optional[X]`, `List[X]` (or `from __future__ import annotations`). `X | None` needs 3.10.
-- Versions pinned in `requirements.txt`: `numpy==1.26.4`, `torch==2.2.2`, `torchvision==0.17.2`, `ultralytics==8.4.215`, `opencv-contrib-python==4.6.0.66` (used instead of `opencv-python`), `paddlepaddle==2.6.2`, `paddleocr==2.7.3`, `PyYAML==6.0.3`, `pytest==8.4.2`. The Colab run used the same Ultralytics version (8.4.215).
+- Versions pinned in `requirements.txt`: `numpy==1.26.4`, `torch==2.2.2`, `torchvision==0.17.2`, `ultralytics==8.4.215`, `opencv-contrib-python==4.6.0.66` (used instead of `opencv-python`), `easyocr==1.7.2`, `PyYAML==6.0.3`, `pytest==8.4.2`. The Colab run used the same Ultralytics version (8.4.215).
 - `.gitignore` excludes `.venv/`, `__pycache__/`, `*.pyc`, `.vscode/`, `.env`, `data/`, `weights/`, `*.pt`, `runs/`, `.DS_Store`.
 
 ---
@@ -319,7 +321,7 @@ class PlateResult:
 class Models:
     """Loaded heavy models, created once and passed to recognize()."""
     detector: Any                # ultralytics.YOLO
-    ocr: Any                     # paddleocr.PaddleOCR (recognition-only use)
+    ocr: Any                     # easyOCR.Reader (recognition-only use)
 ```
 
 ---
@@ -661,6 +663,7 @@ These tests are intended to ensure deterministic preprocessing independent of th
 
 *Why Vietnam-specific (D2, D4):* a generic OCR reads one line; on a two-row plate it would merge or misorder rows. Split rows ourselves, read top then bottom. Recognition-only (`det=False`) because the text region is known. Anything outside the plate alphabet is an error and is removed.
 
+Implementation note: The original proposal specified PaddleOCR. During implementation, the OCR backend was changed to EasyOCR because PaddleOCR no longer supports the project's local development environment (Intel Mac running macOS Big Sur). This change affects only the OCR engine. The four-stage architecture, preprocessing pipeline, row-wise recognition strategy, and post-processing logic remain unchanged.
 ```text
 FUNCTION read_plate(plate, ocr, cfg):
     rows = split_rows(plate.gray, plate.layout)    # one_row -> [whole]; two_row -> [top, bottom]
@@ -669,7 +672,13 @@ FUNCTION read_plate(plate, ocr, cfg):
         row = resize_keep_ratio(row, height=cfg.row_height)   # PP-OCR expects height 48
         row = pad_border(row, cfg.border_pad, value=255)      # avoid clipping edge chars
         row = gray_to_bgr(row)                                # (note) Paddle expects 3 channels
-        (txt, conf) = ocr.ocr(row, det=False, cls=False)[0][0]
+        results = ocr.readtext(row, detail=1)
+        IF results is empty:
+            txt  = ""
+            conf = 0.0
+        ELSE:
+            txt  = concatenate all detected text
+            conf = mean confidence of detected fragments
         txt = upper(txt)
         txt = keep_only(txt, cfg.alphabet)                    # D4
         texts.append(txt); confs.append(conf)
@@ -849,7 +858,7 @@ FUNCTION resplit(image_dir, label_dir, out_dir, train_ratio=0.7, block_size=50, 
 |-------|----------------------|---------------|
 | 1 | Network, training loop, NMS, OBB decoding | Dataset audit and leakage-aware re-split, dataset YAML, training script, `load_detector()`, `detect_plates()` with area filter |
 | 2 | Homography solver, warp, filters, CLAHE | `order_corners`, `classify_layout`, canvas sizes, `ensure_dark_on_light`, enhancement chain |
-| 3 | Recognition network, CTC decoding | `split_rows`, padding/resizing, alphabet filter, row merging, confidence, (optional) fine-tuning data |
+| 3 | EasyOCR recognition engine | `split_rows`, padding/resizing, alphabet filter, row merging, confidence, (optional) fine-tuning data |
 | 4 | Regex engine | Grammar, province table, position-aware correction, formatting, validity flag |
 | All | — | `pipeline.py`, config loading, visualisation, metrics, evaluation, unit tests |
 
@@ -950,8 +959,8 @@ Expected: accuracy rises A0 → A4; a step that does not help signals a bug or b
 ## 11. Implementation notes & pitfalls
 
 - `cv2.threshold(..., THRESH_OTSU)` returns `(t, binary)`; unpack both.
-- PaddleOCR 2.7.3 recognition-only call returns `[[(text, conf)]]`; verify the exact shape on your install and handle empty results (return `("", 0.0)`).
-- Feed PaddleOCR a 3-channel image (`cv2.cvtColor(gray, COLOR_GRAY2BGR)`) to avoid shape errors.
+- EasyOCR returns a list of detections in the form [(bbox, text, confidence), ...] Handle the empty-list case by returning ("", 0.0).
+- The recognizer still receives one row at a time because row segmentation is performed by our pipeline, not by EasyOCR.
 - `postprocess` must guard against short strings (index errors on `head[2]`) and return `valid=False` with a `reason` instead of raising.
 - Keep `order_corners` assumption in mind: tilt < ~45°.
 - Ultralytics OBB: `result.obb.xyxyxyxy` is a tensor — convert with `.cpu().numpy()` before building `Detection`.
@@ -972,7 +981,7 @@ Expected: accuracy rises A0 → A4; a step that does not help signals a bug or b
 
 | Extension | Builds on | Idea |
 |-----------|-----------|------|
-| Fine-tune recogniser | Stage 3 | Train PaddleOCR on rectified VN crops with a plate-only dictionary |
+| Fine-tune recogniser | Stage 3 | Train EasyOCR on rectified VN crops with a plate-only dictionary |
 | Two-class detector | Stage 1 | Detector is already trained with BSD (long) / BSV (square) classes and the pipeline ignores the class; remaining: compare a class-based layout decision with the aspect-ratio rule (§8) |
 | Source-held-out evaluation | Stage 1 | Hold out a whole source (one of the 5) to measure generalisation to new cameras and scenes |
 | Negative samples / hard negatives | Stage 1 | Add object-free images and images with sign-boards (empty label files) to cut false positives such as shop signs (§15) |
