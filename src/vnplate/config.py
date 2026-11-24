@@ -8,7 +8,7 @@ from typing import Dict, FrozenSet, Optional, Tuple, Union
 
 import yaml
 
-from .schemas import LAYOUTS
+from .schemas import LAYOUT_ONE_ROW, LAYOUT_TWO_ROW, LAYOUTS
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]   # vn-plate-recognition/
 DEFAULT_CONFIG_PATH = PROJECT_ROOT / "configs" / "config.yaml"
@@ -38,6 +38,10 @@ class DetectorConfig:
     device: str = "auto"                     # "auto" | "mps" | "cpu"
     train: DetectorTrainConfig = field(default_factory=DetectorTrainConfig)
     agnostic_nms: bool = True                # one plate = one detection across BSD/BSV
+    # detector class name -> layout (BSD = long, one row; BSV = square, two rows)
+    class_layouts: Dict[str, str] = field(
+        default_factory=lambda: {"BSD": LAYOUT_ONE_ROW, "BSV": LAYOUT_TWO_ROW})
+
 
 @dataclass(frozen=True)
 class PreprocessConfig:
@@ -56,8 +60,22 @@ class PreprocessConfig:
 @dataclass(frozen=True)
 class RecognizerConfig:
     alphabet: str = "0123456789ABCDEFGHKLMNPRSTUVXYZ-."
-    row_height: int = 48
-    border_pad: int = 6
+    row_height: int = 48                     # engine="recognize" only
+    border_pad: int = 6                      # engine="recognize" only
+    engine: str = "readtext"                 # "readtext" | "recognize"
+    # Preprocessing variants tried per plate; the best reading is kept.
+    # Names: plain, deskew, clean, deskew_clean (see recognizer.py).
+    variants: Tuple[str, ...] = ("plain", "deskew", "deskew_clean")
+    deskew_max_shear: float = 0.4
+    deskew_step: float = 0.05
+    # Plausible length of each row after dropping '-' and '.'.
+    # two_row: row 1 = head (province + series), row 2 = number.
+    # one_row: the single row is head + number.
+    head_len: Tuple[int, int] = (3, 4)
+    number_len: Tuple[int, int] = (4, 5)
+    # Laplacian variance of the rectified plate below which the plate is
+    # treated as unreadable (OCR skipped). 0 disables the gate.
+    min_sharpness: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -111,6 +129,20 @@ def _validate(cfg: Config) -> None:
     if not 0.0 <= cfg.detector.conf_threshold <= 1.0:
         raise ValueError("detector.conf_threshold must be in [0, 1]")
     _validate_train(cfg.detector.train)
+    for name, layout in cfg.detector.class_layouts.items():
+        if layout not in LAYOUTS:
+            raise ValueError(f"detector.class_layouts['{name}'] must be one of {LAYOUTS}")
+    rec = cfg.recognizer
+    if rec.engine not in ("readtext", "recognize"):
+        raise ValueError("recognizer.engine must be 'readtext' or 'recognize'")
+    if not rec.variants:
+        raise ValueError("recognizer.variants must not be empty")
+    for name in ("head_len", "number_len"):
+        lo, hi = getattr(rec, name)
+        if not 1 <= lo <= hi:
+            raise ValueError(f"recognizer.{name} must satisfy 1 <= min <= max")
+    if rec.min_sharpness < 0 or rec.deskew_max_shear < 0 or rec.deskew_step <= 0:
+        raise ValueError("recognizer sharpness/deskew values out of range")
     if not 0.0 <= cfg.postprocess.min_confidence <= 1.0:
         raise ValueError("postprocess.min_confidence must be in [0, 1]")
     if not cfg.postprocess.province_codes:
@@ -146,6 +178,9 @@ def load_config(path: Optional[Union[str, Path]] = None) -> Config:
         device=str(d.get("device", "auto")),
         train=train,
         agnostic_nms=bool(d.get("agnostic_nms", True)),
+        class_layouts={str(k): str(v) for k, v in
+                       (d.get("class_layouts") or
+                        {"BSD": LAYOUT_ONE_ROW, "BSV": LAYOUT_TWO_ROW}).items()},
     )
 
     p = raw["preprocess"]
@@ -164,10 +199,19 @@ def load_config(path: Optional[Union[str, Path]] = None) -> Config:
     )
 
     r = raw["recognizer"]
+    ds = r.get("deskew", {})
+    defaults = RecognizerConfig()
     recognizer = RecognizerConfig(
         alphabet=str(r["alphabet"]),
         row_height=int(r.get("row_height", 48)),
         border_pad=int(r.get("border_pad", 6)),
+        engine=str(r.get("engine", defaults.engine)),
+        variants=tuple(str(v) for v in r.get("variants", defaults.variants)),
+        deskew_max_shear=float(ds.get("max_shear", defaults.deskew_max_shear)),
+        deskew_step=float(ds.get("step", defaults.deskew_step)),
+        head_len=tuple(int(v) for v in r.get("head_len", defaults.head_len)),
+        number_len=tuple(int(v) for v in r.get("number_len", defaults.number_len)),
+        min_sharpness=float(r.get("min_sharpness", defaults.min_sharpness)),
     )
 
     q = raw["postprocess"]
