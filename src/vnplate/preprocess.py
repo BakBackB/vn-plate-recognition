@@ -13,7 +13,7 @@ Python 3.9 compatible.
 """
 from __future__ import annotations
 
-from typing import Tuple
+from typing import Optional, Tuple
 
 import cv2
 import numpy as np
@@ -60,6 +60,23 @@ def classify_layout(pts: np.ndarray, tau: float) -> str:
     if not (width > 0.0 and height > 0.0):
         raise ValueError(f"degenerate quad: width={width}, height={height}")
     return LAYOUT_ONE_ROW if width / height >= tau else LAYOUT_TWO_ROW
+
+
+def resolve_layout(pts: np.ndarray, tau: float,
+                   hint: Optional[str] = None) -> str:
+    """Layout of the plate: the Stage 1 class hint wins, the ratio rule is the
+    fallback (and still validates the quad, so a degenerate quad always raises).
+
+    The detector sees the whole plate (digit rows, frame, colour) and is not
+    fooled by the perspective shear that distorts W/H, which is why it is
+    preferred over the aspect-ratio rule when it is available.
+    """
+    by_ratio = classify_layout(pts, tau)
+    if hint is None:
+        return by_ratio
+    if hint not in (LAYOUT_ONE_ROW, LAYOUT_TWO_ROW):
+        raise ValueError(f"unknown layout hint: {hint!r}")
+    return hint
 
 
 # ---------------------------------------------------------------- geometry
@@ -125,15 +142,18 @@ def enhance_gray(rect: np.ndarray, cfg: PreprocessConfig) -> np.ndarray:
 
 # ---------------------------------------------------------------- public API
 def preprocess_plate(image: np.ndarray, corners: np.ndarray,
-                     cfg: PreprocessConfig) -> PlateImage:
+                     cfg: PreprocessConfig,
+                     layout_hint: Optional[str] = None) -> PlateImage:
     """Stage 2 entry point: image + 4 corners -> PlateImage.
 
-    Raises ValueError for an invalid image, invalid corners (see
-    order_corners) or a degenerate quad. `cfg` is `Config.preprocess`.
+    `layout_hint` is `Detection.layout` (from the BSD/BSV class); when None the
+    layout comes from the aspect-ratio rule. Raises ValueError for an invalid
+    image, invalid corners (see order_corners), a degenerate quad or an unknown
+    hint. `cfg` is `Config.preprocess`.
     """
     bgr = _as_bgr(image)
     pts = order_corners(corners)                      # TL, TR, BR, BL
-    layout = classify_layout(pts, cfg.layout_ratio_threshold)
+    layout = resolve_layout(pts, cfg.layout_ratio_threshold, layout_hint)
     rect = warp_plate(bgr, pts, cfg.canvas[layout])
     gray = enhance_gray(rect, cfg)
     return PlateImage(rect=rect, gray=gray, layout=layout)
