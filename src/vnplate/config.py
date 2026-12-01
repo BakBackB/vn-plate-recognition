@@ -253,6 +253,9 @@ def _validate(cfg: Config) -> None:
         raise ValueError("postprocess.min_confidence must be in [0, 1]")
     if not cfg.postprocess.province_codes:
         raise ValueError("province code table is empty")
+    lo, hi = cfg.postprocess.number_len
+    if not 1 <= lo <= hi:
+        raise ValueError("postprocess.number_len must satisfy 1 <= min <= max")
     _validate_quality(cfg.quality)
 
 
@@ -375,9 +378,6 @@ def load_config(path: Optional[Union[str, Path]] = None) -> Config:
 
     cfg = Config(detector, preprocess, recognizer, postprocess, root, quality)
     _validate(cfg)
-    lo, hi = cfg.postprocess.number_len
-    if not 1 <= lo <= hi:
-        raise ValueError("postprocess.number_len must satisfy 1 <= min <= max")
     return cfg
 
 
