@@ -6,7 +6,7 @@ Python 3.9 compatible (no `X | None` syntax).
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, List, Optional
+from typing import Any, Dict, List, Optional
 
 import numpy as np
 
@@ -14,6 +14,26 @@ import numpy as np
 LAYOUT_ONE_ROW = "one_row"
 LAYOUT_TWO_ROW = "two_row"
 LAYOUTS = (LAYOUT_ONE_ROW, LAYOUT_TWO_ROW)
+
+
+# Reasons a plate is dropped by the quality gates (shared by preprocess,
+# recognizer, scripts and tests so that the spelling cannot drift).
+REASON_TOO_SMALL = "too_small"
+REASON_CLIPPED_EDGE = "clipped_edge"
+REASON_BAD_ASPECT = "bad_aspect_ratio"
+REASON_BLURRY = "blurry"
+REASON_BAD_LENGTH = "bad_length"
+REASON_BAD_FORMAT = "bad_format"
+REASON_LOW_MEAN_CONF = "low_mean_conf"
+REASON_LOW_CHAR_CONF = "low_char_conf"
+
+
+@dataclass
+class QualityResult:
+    """Verdict of a quality gate (not part of the stage-to-stage data flow)."""
+    ok: bool
+    reason: str = ""             # one of the REASON_* values ("" when ok)
+    metrics: Dict[str, float] = field(default_factory=dict)   # numbers behind the verdict
 
 
 @dataclass

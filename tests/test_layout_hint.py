@@ -32,6 +32,12 @@ def test_config_loads_class_layouts_and_recognizer_options():
     assert cfg.recognizer.variants == ("plain", "deskew", "deskew_clean")
     assert cfg.recognizer.head_len == (3, 4) and cfg.recognizer.number_len == (4, 5)
     assert cfg.recognizer.min_sharpness == 0.0
+    assert cfg.preprocess.canvas == {"one_row": (520, 112), "two_row": (360, 220)}
+    assert cfg.preprocess.polarity_margin == 0.15
+    assert (cfg.recognizer.row_height, cfg.recognizer.border_pad) == (72, 12)
+    assert cfg.recognizer.readtext_params == {"text_threshold": 0.6, "low_text": 0.3, "width_ths": 1.0}
+    assert (cfg.recognizer.frag_min_height_ratio, cfg.recognizer.frag_edge_min_aspect) == (0.5, 0.15)
+    assert (cfg.recognizer.penalty_weight, cfg.recognizer.structure_bonus) == (0.35, 0.2)
 
 
 def _write_cfg(tmp_path, old, new):
@@ -47,6 +53,9 @@ def _write_cfg(tmp_path, old, new):
     ("engine: readtext", "engine: paddle"),
     ("variants: [plain, deskew, deskew_clean]", "variants: []"),
     ("head_len: [3, 4]", "head_len: [5, 4]"),
+    ("readtext: {text_threshold: 0.6, low_text: 0.3, width_ths: 1.0}", "readtext: {text_thresh: 0.6}"),
+    ("polarity_margin: 0.15", "polarity_margin: 0.6"),
+    ("penalty_weight: 0.35", "penalty_weight: -1"),
 ])
 def test_config_rejects_bad_values(tmp_path, old, new):
     with pytest.raises(ValueError):
@@ -75,9 +84,11 @@ def test_preprocess_uses_the_hint_for_the_canvas():
     img = np.random.RandomState(0).randint(0, 255, (400, 700, 3), dtype=np.uint8)
     assert preprocess_plate(img, SQUARE, PRE).layout == "two_row"
     out = preprocess_plate(img, SQUARE, PRE, layout_hint="one_row")
-    assert out.layout == "one_row" and out.rect.shape[:2] == (220, 940)
+    w, h = PRE.canvas["one_row"]
+    assert out.layout == "one_row" and out.rect.shape[:2] == (h, w)
     out = preprocess_plate(img, LONG, PRE, layout_hint="two_row")
-    assert out.layout == "two_row" and out.rect.shape[:2] == (400, 560)
+    w, h = PRE.canvas["two_row"]
+    assert out.layout == "two_row" and out.rect.shape[:2] == (h, w)
 
 
 # ---------------------------------------------------------------- detector

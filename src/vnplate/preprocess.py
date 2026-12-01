@@ -6,7 +6,8 @@ Output: PlateImage(rect, gray, layout) for Stage 3.
 Why this stage exists for Vietnamese plates (PROJECT_CONTEXT section 7.2):
   D2  one-row (~4.3:1) and two-row (~1.4:1) plates need different canvases, so
       the layout is decided *before* the warp.
-  D3  white-on-blue/red plates are inverted so the text is always dark on light.
+  D3  white-on-blue/red plates are inverted so the text is always dark on light
+      (judged on the plate core, ignoring the frame).
 Edge-preserving filters are used so the thin '.' and '-' survive.
 
 Python 3.9 compatible.
@@ -18,8 +19,10 @@ from typing import Optional, Tuple
 import cv2
 import numpy as np
 
-from .config import PreprocessConfig
-from .schemas import LAYOUT_ONE_ROW, LAYOUT_TWO_ROW, PlateImage
+from .config import PreprocessConfig, QualityConfig
+from .schemas import (LAYOUT_ONE_ROW, LAYOUT_TWO_ROW, REASON_BAD_ASPECT,
+                      REASON_BLURRY, REASON_CLIPPED_EDGE, REASON_TOO_SMALL,
+                      PlateImage, QualityResult)
 from .utils.geometry import order_corners, quad_size
 
 
@@ -96,20 +99,29 @@ def warp_plate(image: np.ndarray, pts: np.ndarray,
 
 
 # ---------------------------------------------------------------- photometry
-def ensure_dark_on_light(gray: np.ndarray) -> np.ndarray:
+def ensure_dark_on_light(gray: np.ndarray, margin: float = 0.15) -> np.ndarray:
     """Return `gray` with dark text on a light background (D3, polarity rule).
 
     Otsu splits the plate into two classes; rho is the share of the bright
     class. The text is the minority, so rho < 0.5 means bright text -> invert.
-    A constant image has no text; it is returned unchanged. The input is not
-    modified (an inversion returns a new array).
+    Both the threshold and rho are measured on the central core (`margin` of
+    each side is ignored) so a thick black border or a shadow at the edge does
+    not flip the decision. A constant core has no text; the image is returned
+    unchanged. The input is not modified (an inversion returns a new array).
     """
     _check_gray(gray)
-    if gray.min() == gray.max():
+    if not 0.0 <= margin < 0.5:
+        raise ValueError("margin must be in [0, 0.5)")
+    h, w = gray.shape
+    dy, dx = int(margin * h), int(margin * w)
+    core = gray[dy:h - dy, dx:w - dx]
+    if core.size == 0:
+        core = gray
+    if core.min() == core.max():
         return gray
-    threshold, _ = cv2.threshold(gray, 0, 255,
+    threshold, _ = cv2.threshold(core, 0, 255,
                                  cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-    rho = float(np.count_nonzero(gray > threshold)) / gray.size
+    rho = float(np.count_nonzero(core > threshold)) / core.size
     return cv2.bitwise_not(gray) if rho < 0.5 else gray
 
 
@@ -136,8 +148,72 @@ def enhance_gray(rect: np.ndarray, cfg: PreprocessConfig) -> np.ndarray:
     tile = tuple(int(v) for v in cfg.clahe_tile_grid)
     clahe = cv2.createCLAHE(clipLimit=cfg.clahe_clip_limit, tileGridSize=tile)
     gray = clahe.apply(gray)
-    gray = ensure_dark_on_light(gray)
+    gray = ensure_dark_on_light(gray, cfg.polarity_margin)
     return unsharp_mask(gray, cfg.unsharp_sigma, cfg.unsharp_amount)
+
+
+# ---------------------------------------------------------------- quality gate 1
+def plate_blur_score(image: np.ndarray, pts: np.ndarray) -> float:
+    """Laplacian variance of the plate at NATIVE resolution (higher = sharper).
+
+    The ordered quad is warped to its own size (no upscaling), so the score does
+    not depend on the canvas size and is not flattered by interpolation.
+    """
+    width, height = quad_size(pts)
+    size = (max(2, int(round(width))), max(2, int(round(height))))
+    gray = cv2.cvtColor(warp_plate(_as_bgr(image), pts, size), cv2.COLOR_BGR2GRAY)
+    return float(cv2.Laplacian(gray, cv2.CV_64F).var())
+
+
+def _touches_border(pts: np.ndarray, img_w: int, img_h: int, margin: float) -> bool:
+    """True when any corner lies within `margin` px of the image border (or outside)."""
+    return bool(np.any(pts[:, 0] < margin) or np.any(pts[:, 1] < margin)
+                or np.any(pts[:, 0] > img_w - 1 - margin)
+                or np.any(pts[:, 1] > img_h - 1 - margin))
+
+
+def check_plate_quality(image: np.ndarray, corners: np.ndarray,
+                        cfg: QualityConfig, pre_cfg: PreprocessConfig,
+                        layout_hint: Optional[str] = None) -> QualityResult:
+    """Gate 1: is this detected plate worth reading?  (run before Stage 2/3)
+
+    Checks, in this order, and reports the FIRST one that fails:
+      too_small        quad narrower/shorter than the limits of its layout
+      clipped_edge     a corner within `edge_margin_px` of the image border
+      bad_aspect_ratio w/h outside the range of its layout (partly hidden / too oblique)
+      blurry           Laplacian variance (native resolution) < `min_blur_score`
+    The layout is the detector's hint (BSD/BSV) or, without it, the aspect-ratio
+    rule. `metrics` always holds width, height, aspect, border_distance and
+    blur_score so thresholds can be calibrated from the numbers. Raises
+    ValueError for an invalid image or corners, like preprocess_plate.
+    """
+    bgr = _as_bgr(image)
+    pts = order_corners(corners)
+    if not cfg.enabled:
+        return QualityResult(True)
+    width, height = quad_size(pts)
+    if not (width > 0.0 and height > 0.0):
+        return QualityResult(False, REASON_TOO_SMALL, {"width": float(width), "height": float(height)})
+
+    layout = resolve_layout(pts, pre_cfg.layout_ratio_threshold, layout_hint)
+    lim = cfg.limits[layout]
+    img_h, img_w = bgr.shape[:2]
+    border = float(min(pts[:, 0].min(), pts[:, 1].min(),
+                       img_w - 1 - pts[:, 0].max(), img_h - 1 - pts[:, 1].max()))
+    aspect = width / height
+    blur = plate_blur_score(bgr, pts)
+    metrics = {"width": float(width), "height": float(height), "aspect": float(aspect),
+               "border_distance": border, "blur_score": blur}
+
+    if width < lim.min_width or height < lim.min_height:
+        return QualityResult(False, REASON_TOO_SMALL, metrics)
+    if _touches_border(pts, img_w, img_h, cfg.edge_margin_px):
+        return QualityResult(False, REASON_CLIPPED_EDGE, metrics)
+    if not lim.min_aspect <= aspect <= lim.max_aspect:
+        return QualityResult(False, REASON_BAD_ASPECT, metrics)
+    if blur < cfg.min_blur_score:
+        return QualityResult(False, REASON_BLURRY, metrics)
+    return QualityResult(True, "", metrics)
 
 
 # ---------------------------------------------------------------- public API

@@ -1,0 +1,237 @@
+
+30 labelled crops scored, 0 skipped: []
+sharpness (Laplacian var of rect; pick recognizer.min_sharpness from this):
+  Dieu_0051           34.8
+  Dieu_0056          155.9
+  Dieu_0061           30.3
+  Dieu_0066          112.8
+  Dieu_0071           27.4
+  Dieu_0076          181.4
+  Dieu_0081          203.0
+  Dieu_0086          172.0
+  Dieu_0091           85.0
+  Dieu_0096          174.4
+  Dieu_0201          171.7
+  Dieu_0206           35.0
+  Dieu_0211           37.8
+  Dieu_0216          184.1
+  Dieu_0221           36.4
+  Dieu_0226           35.8
+  Dieu_0231           30.8
+  Dieu_0236           34.9
+  Dieu_0241           29.1
+  Dieu_0246           35.1
+  Dieu_0401          145.1
+  Dieu_0406           83.5
+  Dieu_0411           45.6
+  Dieu_0416           30.1
+  Dieu_0421           78.6
+  Dieu_0426           84.3
+  Dieu_0431          143.5
+  Dieu_0436          204.1
+  Dieu_0441           90.4
+  Dieu_0446          185.4
+
+=== A recognize/plain
+  Dieu_0051      LEN!! F51G7|51G  L996274|99627
+  Dieu_0056      fits  MS1|54S6  G4L0|5946
+  Dieu_0061      LEN!! 676B17|76B1  1182|41873
+  Dieu_0066      LEN!! LH|77H6  M|1141
+  Dieu_0071      fits  51KA|51K  02157|215
+  Dieu_0076      LEN!! 179177|59L1  021902|21901
+  Dieu_0081      LEN!! V63867|63B6  V5L|15142
+  Dieu_0086      LEN!! F|59V1  B9249|99849
+  Dieu_0091      LEN!! 0282|obscured  B|obscured
+  Dieu_0096      LEN!! 0|blur  D|blur
+  Dieu_0201      LEN!! C86171|86B7  6642597|54759
+  Dieu_0206      LEN!! C57|50E  D2H|03287
+  Dieu_0211      LEN!! CE7|51H  B|63377
+  Dieu_0216      LEN!! D1F|51F  0324397|32139
+  Dieu_0221      LEN!! ESMA|blur  D|blur
+  Dieu_0226      LEN!! 6510A|51D  500627|50063
+  Dieu_0231      LEN!! E7|blur  EU|blur
+  Dieu_0236      LEN!! EG0|blur  M|blur
+  Dieu_0241      fits  6138281|51D36261
+  Dieu_0246      LEN!! CT|blur  D6U|blur
+  Dieu_0401      LEN!! L59K47|59X4  L600128|60017
+  Dieu_0406      fits  GK12985|61A12985
+  Dieu_0411      LEN!! DT|50H  F|20559
+  Dieu_0416      LEN!! D|blur  L|blur
+  Dieu_0421      LEN!! 159B77|59B1  L98761|49876
+  Dieu_0426      LEN!! F5921|59X2  113395|23395
+  Dieu_0431      LEN!! T62KT|62K1  1366637|36663
+  Dieu_0436      LEN!! 00|94D1  6022628|02767
+  Dieu_0441      LEN!! ME|47E1  L0269|40769
+  Dieu_0446      LEN!! T|62H1  693857|69385
+  CER=0.752  row-exact=0/58  length-plausible=4/30
+  top confusions: [('(extra)->7', 11), ('7->2', 6), ('(extra)->1', 6), ('b->D', 4), ('b->E', 4), ('(extra)->L', 3), ('(extra)->6', 3), ('(extra)->0', 3)] 
+
+=== plain
+  Dieu_0051      fits  516|51G  99627|99627
+  Dieu_0056      fits  5L56|54S6  6046|5946
+  Dieu_0061      fits  7681|76B1  L1873|41873
+  Dieu_0066      LEN!! ∅|77H6  ∅|1141
+  Dieu_0071      fits  51X|51K  1245|215
+  Dieu_0076      fits  59LT|59L1  190V|21901
+  Dieu_0081      fits  63B6|63B6  5U4ZL|15142
+  Dieu_0086      LEN!! 59771|59V1  03449|99849
+  Dieu_0091      LEN!! 62|obscured  50|obscured
+  Dieu_0096      LEN!! ∅|blur  1|blur
+  Dieu_0201      LEN!! 86B7|86B7  542591|54759
+  Dieu_0206      LEN!! S08|50E  L02BZ4|03287
+  Dieu_0211      LEN!! ∅|51H  ∅|63377
+  Dieu_0216      fits  51F|51F  32139|32139
+  Dieu_0221      LEN!! SK|blur  KM5|blur
+  Dieu_0226      fits  510|51D  50063|50063
+  Dieu_0231      LEN!! ∅|blur  X8S|blur
+  Dieu_0236      LEN!! UM|blur  10|blur
+  Dieu_0241      fits  51036261|51D36261
+  Dieu_0246      fits  S0H|blur  N624|blur
+  Dieu_0401      fits  59XL|59X4  60017|60017
+  Dieu_0406      fits  G61412985|61A12985
+  Dieu_0411      LEN!! 73|50H  2339|20559
+  Dieu_0416      LEN!! 0|blur  0D|blur
+  Dieu_0421      fits  59B1|59B1  49876|49876
+  Dieu_0426      LEN!! 59772|59X2  123395|23395
+  Dieu_0431      fits  62KT|62K1  36663|36663
+  Dieu_0436      fits  9401|94D1  02767|02767
+  Dieu_0441      LEN!! V7E1|47E1  407691|40769
+  Dieu_0446      LEN!! ∅|62H1  69385|69385
+  CER=0.516  row-exact=12/58  length-plausible=15/30
+  top confusions: [('1->(lost)', 6), ('7->(lost)', 4), ('(extra)->1', 4), ('4->L', 3), ('H->(lost)', 3), ('6->(lost)', 3), ('b->0', 3), ('3->(lost)', 3)] 
+
+=== deskew
+  Dieu_0051      fits  516|51G  99627|99627
+  Dieu_0056      fits  5L56|54S6  6046|5946
+  Dieu_0061      fits  7681|76B1  L1873|41873
+  Dieu_0066      LEN!! ∅|77H6  ∅|1141
+  Dieu_0071      LEN!! 51|51K  1215|215
+  Dieu_0076      fits  59LT|59L1  190V|21901
+  Dieu_0081      LEN!! 63B6|63B6  U5LLZL|15142
+  Dieu_0086      fits  5991|59V1  33449|99849
+  Dieu_0091      LEN!! 62|obscured  50|obscured
+  Dieu_0096      LEN!! 4|blur  1|blur
+  Dieu_0201      LEN!! 8687|86B7  642591|54759
+  Dieu_0206      fits  S08|50E  10292|03287
+  Dieu_0211      LEN!! ∅|51H  ∅|63377
+  Dieu_0216      fits  51F|51F  32139|32139
+  Dieu_0221      LEN!! ∅|blur  G6E|blur
+  Dieu_0226      fits  510|51D  50063|50063
+  Dieu_0231      LEN!! ∅|blur  UY|blur
+  Dieu_0236      LEN!! UM|blur  10|blur
+  Dieu_0241      fits  51036261|51D36261
+  Dieu_0246      fits  S0H|blur  0624|blur
+  Dieu_0401      fits  59XL|59X4  60017|60017
+  Dieu_0406      fits  64412985|61A12985
+  Dieu_0411      LEN!! 73|50H  2339|20559
+  Dieu_0416      LEN!! U6|blur  0D|blur
+  Dieu_0421      fits  59B1|59B1  L9876|49876
+  Dieu_0426      LEN!! 59772|59X2  122395|23395
+  Dieu_0431      fits  62KT|62K1  36663|36663
+  Dieu_0436      fits  9401|94D1  02267|02767
+  Dieu_0441      LEN!! V7E1|47E1  407591|40769
+  Dieu_0446      LEN!! ∅|62H1  159385|69385
+  CER=0.539  row-exact=8/58  length-plausible=15/30
+  top confusions: [('4->L', 5), ('1->(lost)', 5), ('(extra)->1', 5), ('7->(lost)', 4), ('H->(lost)', 3), ('6->(lost)', 3), ('b->0', 3), ('7->2', 3)] 
+
+=== clean
+  Dieu_0051      fits  51G|51G  99627|99627
+  Dieu_0056      LEN!! 65L36|54S6  6016|5946
+  Dieu_0061      fits  7681|76B1  L1873|41873
+  Dieu_0066      LEN!! H6|77H6  ∅|1141
+  Dieu_0071      fits  55X|51K  1245|215
+  Dieu_0076      fits  59L1|59L1  21901|21901
+  Dieu_0081      fits  63B6|63B6  H5LLZ|15142
+  Dieu_0086      LEN!! 35951|59V1  093849|99849
+  Dieu_0091      LEN!! 0762|obscured  ∅|obscured
+  Dieu_0096      LEN!! ∅|blur  ∅|blur
+  Dieu_0201      LEN!! 86787|86B7  154259|54759
+  Dieu_0206      fits  5051|50E  03297|03287
+  Dieu_0211      LEN!! ∅|51H  ∅|63377
+  Dieu_0216      fits  51F|51F  32139|32139
+  Dieu_0221      LEN!! SX|blur  G|blur
+  Dieu_0226      fits  510|51D  50063|50063
+  Dieu_0231      LEN!! ∅|blur  N|blur
+  Dieu_0236      LEN!! ∅|blur  MAL|blur
+  Dieu_0241      fits  5103626T|51D36261
+  Dieu_0246      fits  SXH|blur  N6265|blur
+  Dieu_0401      fits  59XL|59X4  60017|60017
+  Dieu_0406      fits  61412985|61A12985
+  Dieu_0411      fits  518|50H  21639|20559
+  Dieu_0416      LEN!! ∅|blur  0404|blur
+  Dieu_0421      fits  59B1|59B1  49876|49876
+  Dieu_0426      LEN!! 59|59X2  022395|23395
+  Dieu_0431      LEN!! 62KT|62K1  366631|36663
+  Dieu_0436      LEN!! 9401|94D1  102767|02767
+  Dieu_0441      LEN!! 47EE1|47E1  407691|40769
+  Dieu_0446      LEN!! 2|62H1  693857|69385
+  CER=0.504  row-exact=11/58  length-plausible=14/30
+  top confusions: [('(extra)->1', 6), ('b->(lost)', 6), ('u->(lost)', 6), ('r->(lost)', 6), ('1->(lost)', 5), ('l->(lost)', 5), ('4->L', 4), ('7->(lost)', 4)] 
+
+=== deskew_clean
+  Dieu_0051      fits  510|51G  99627|99627
+  Dieu_0056      LEN!! 65L36|54S6  6016|5946
+  Dieu_0061      LEN!! 7681|76B1  L18735|41873
+  Dieu_0066      LEN!! ∅|77H6  ∅|1141
+  Dieu_0071      LEN!! 551|51K  745|215
+  Dieu_0076      fits  59L1|59L1  21901|21901
+  Dieu_0081      fits  63B6|63B6  51421|15142
+  Dieu_0086      LEN!! 1|59V1  099949|99849
+  Dieu_0091      LEN!! 0762|obscured  ∅|obscured
+  Dieu_0096      LEN!! 7R2|blur  7|blur
+  Dieu_0201      fits  7867|86B7  54259|54759
+  Dieu_0206      LEN!! ∅|50E  03297|03287
+  Dieu_0211      LEN!! ∅|51H  ∅|63377
+  Dieu_0216      fits  51F|51F  32139|32139
+  Dieu_0221      LEN!! ∅|blur  ∅|blur
+  Dieu_0226      LEN!! ∅|51D  50063|50063
+  Dieu_0231      LEN!! ∅|blur  ZN|blur
+  Dieu_0236      LEN!! ∅|blur  MAL|blur
+  Dieu_0241      fits  51036261|51D36261
+  Dieu_0246      LEN!! ∅|blur  9622|blur
+  Dieu_0401      fits  59XL|59X4  60017|60017
+  Dieu_0406      fits  GTFZ12986|61A12985
+  Dieu_0411      fits  518|50H  21639|20559
+  Dieu_0416      LEN!! 06|blur  01|blur
+  Dieu_0421      fits  59B1|59B1  49876|49876
+  Dieu_0426      LEN!! 59|59X2  422395|23395
+  Dieu_0431      LEN!! 62KT|62K1  036663|36663
+  Dieu_0436      fits  941|94D1  02767|02767
+  Dieu_0441      fits  47E1|47E1  40769|40769
+  Dieu_0446      fits  672|62H1  59385|69385
+  CER=0.519  row-exact=13/58  length-plausible=13/30
+  top confusions: [('1->(lost)', 7), ('b->(lost)', 6), ('u->(lost)', 6), ('r->(lost)', 6), ('5->(lost)', 5), ('l->(lost)', 5), ('7->(lost)', 4), ('4->L', 3)] 
+
+=== SELECT
+  Dieu_0051      fits  516|51G  99627|99627
+  Dieu_0056      fits  5L56|54S6  6046|5946
+  Dieu_0061      fits  7681|76B1  L1873|41873
+  Dieu_0066      LEN!! ∅|77H6  ∅|1141
+  Dieu_0071      fits  51X|51K  1245|215
+  Dieu_0076      fits  59L1|59L1  21901|21901
+  Dieu_0081      fits  63B6|63B6  51421|15142
+  Dieu_0086      fits  5991|59V1  33449|99849
+  Dieu_0091      LEN!! 62|obscured  50|obscured
+  Dieu_0096      LEN!! 7R2|blur  7|blur
+  Dieu_0201      fits  7867|86B7  54259|54759
+  Dieu_0206      fits  S08|50E  10292|03287
+  Dieu_0211      LEN!! ∅|51H  ∅|63377
+  Dieu_0216      fits  51F|51F  32139|32139
+  Dieu_0221      LEN!! SK|blur  KM5|blur
+  Dieu_0226      fits  510|51D  50063|50063
+  Dieu_0231      LEN!! ∅|blur  X8S|blur
+  Dieu_0236      LEN!! UM|blur  10|blur
+  Dieu_0241      fits  51036261|51D36261
+  Dieu_0246      fits  S0H|blur  0624|blur
+  Dieu_0401      fits  59XL|59X4  60017|60017
+  Dieu_0406      fits  GTFZ12986|61A12985
+  Dieu_0411      fits  518|50H  21639|20559
+  Dieu_0416      LEN!! 06|blur  01|blur
+  Dieu_0421      fits  59B1|59B1  49876|49876
+  Dieu_0426      LEN!! 59|59X2  422395|23395
+  Dieu_0431      fits  62KT|62K1  36663|36663
+  Dieu_0436      fits  9401|94D1  02767|02767
+  Dieu_0441      fits  47E1|47E1  40769|40769
+  Dieu_0446      fits  672|62H1  59385|69385
+  CER=0.496  row-exact=14/58  length-plausible=21/30
+  top confusions: [('1->(lost)', 6), ('7->(lost)', 4), ('b->0', 4), ('4->L', 3), ('5->6', 3), ('H->(lost)', 3), ('(extra)->1', 3), ('3->(lost)', 3)] 

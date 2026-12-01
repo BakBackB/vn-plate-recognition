@@ -12,9 +12,21 @@ Accuracy measures added after the first measurements on real crops:
   * engine "readtext": EasyOCR's own detector crops tightly around the text,
     which beat recognition-only on loose rows (CER 0.43 vs much worse).
   * variants: the plate is read several ways (plain, deskewed, deskewed with the
-    frame strokes removed). The reading whose row lengths fit the plate grammar
-    wins; ties go to the higher confidence, then to the earlier variant.
+    frame strokes removed). Each reading gets score = penalty_weight * length
+    violations - mean confidence - structure bonus; the lowest score wins.
+  * rows are resized to row_height and padded before readtext, junk boxes
+    (dirt, frame pieces) are dropped before merging, separators are never
+    requested from the OCR (Stage 4 re-inserts them) and the number row of a
+    two-row plate is digits only.
   * sharpness gate: a plate too blurry to read is skipped instead of guessed.
+  * second round (error analysis: "1 -> lost" vs "(extra) -> 1", merged/split
+    boxes, empty head rows): the embossed outer border is cut by POSITION
+    (`side_crop_frac`) instead of filtering thin glyphs, thin fragments are
+    dropped only when centred at the outer edge, readtext is run with more
+    sensitive thresholds and narrow `width_ths` so each character is its own
+    box, tiny boxes are dropped by area, `remove_frame` may not wipe more than a
+    fraction of a row's ink, and an empty head row is retried once with
+    `readtext_retry_params`.
 Layout (one_row / two_row) is decided upstream (BSD/BSV class, Stage 2) and is
 taken as given here.
 """
@@ -23,13 +35,15 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass
-from typing import Any, List, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import cv2
 import numpy as np
 
-from .config import RecognizerConfig
-from .schemas import LAYOUT_ONE_ROW, LAYOUT_TWO_ROW, PlateImage, RawText
+from .config import QualityConfig, RecognizerConfig
+from .schemas import (LAYOUT_ONE_ROW, LAYOUT_TWO_ROW, REASON_BAD_FORMAT,
+                      REASON_BAD_LENGTH, REASON_LOW_CHAR_CONF,
+                      REASON_LOW_MEAN_CONF, PlateImage, QualityResult, RawText)
 
 # Row split searches for the emptiest horizontal line between these fractions
 # of the plate height (§8: y* = argmin_{0.4H <= y <= 0.6H} P(y)).
@@ -129,16 +143,80 @@ def keep_only(s: str, alphabet: str) -> str:
     return "".join(c for c in s if c in alphabet)
 
 
+def crop_side_margins(gray: np.ndarray, frac: float) -> np.ndarray:
+    """Cut `frac` of the width off the left and right of a rectified plate.
+
+    The embossed outer border sits there and is read as an extra '1'. Cutting
+    by POSITION (not by glyph shape) keeps a genuine thin '1' inside the plate.
+    `frac == 0` returns the input; a crop that would leave < 2 columns is
+    skipped. The input is not modified (a view is returned).
+    """
+    if not 0.0 <= frac < 0.5:
+        raise ValueError("frac must be in [0, 0.5)")
+    w = gray.shape[1]
+    dx = int(round(frac * w))
+    if dx == 0 or w - 2 * dx < 2:
+        return gray
+    return gray[:, dx:w - dx]
+
+
 # ---------------------------------------------------------------- OCR glue
-def merge_fragments(results: Sequence[Any]) -> Tuple[str, float]:
+@dataclass(frozen=True)
+class FragmentFilter:
+    """Geometry used to drop junk fragments before merging (image coordinates).
+
+    A fragment is dropped when
+      * its box is shorter than `min_height_ratio * ref_height` (dots, screws), or
+      * its box area is below `min_area_ratio * ref_area` (scratches, dirt), or
+      * it is thinner than `edge_min_aspect` (w/h) AND its centre x lies in the
+        outer `edge_center_frac` of the image width: a leftover piece of the
+        plate frame. Thin boxes anywhere else are kept (a real '1' is thin).
+    Without `edge_center_frac` the older rule applies: a box whose edge is within
+    `edge_frac` of the content (`left`..`right`) counts as hugging the edge.
+    """
+    ref_height: float            # row height after resizing (cfg.row_height)
+    left: float                  # x where the content starts (= padding)
+    right: float                 # x where the content ends
+    min_height_ratio: float
+    edge_min_aspect: float
+    edge_frac: float = 0.03      # legacy "hugging" share of the content width
+    min_area_ratio: float = 0.0  # 0 disables the area test
+    ref_area: float = 0.0        # area of the prepared row (width * height)
+    edge_center_frac: Optional[float] = None   # centre-based edge rule when set
+    image_width: float = 0.0     # width of the prepared row (needed with edge_center_frac)
+
+    def _near_edge(self, xs: Sequence[float]) -> bool:
+        if self.edge_center_frac is not None and self.image_width > 0:
+            cx = (min(xs) + max(xs)) / 2.0
+            frac = self.edge_center_frac
+            return cx < frac * self.image_width or cx > (1.0 - frac) * self.image_width
+        edge = self.edge_frac * max(self.right - self.left, 0.0)
+        return min(xs) <= self.left + edge or max(xs) >= self.right - edge
+
+    def keeps(self, bbox: Sequence[Sequence[float]]) -> bool:
+        xs = [float(pt[0]) for pt in bbox]
+        ys = [float(pt[1]) for pt in bbox]
+        w, h = max(xs) - min(xs), max(ys) - min(ys)
+        if h <= 0 or h < self.min_height_ratio * self.ref_height:
+            return False
+        if self.min_area_ratio > 0 and w * h < self.min_area_ratio * self.ref_area:
+            return False
+        return not (self._near_edge(xs) and w / h < self.edge_min_aspect)
+
+
+def merge_fragments(results: Sequence[Any],
+                    geometry: Optional[FragmentFilter] = None) -> Tuple[str, float]:
     """Turn EasyOCR output ``[(bbox, text, conf), ...]`` into ``(text, conf)``.
 
-    Fragments are ordered left to right by their bbox, concatenated without
-    separator, and the confidence is the mean over fragments (§7.3).
-    An empty list gives ``("", 0.0)`` (§11).
+    Junk fragments are removed first when `geometry` is given. The rest are
+    ordered left to right by their bbox, concatenated without separator, and
+    the confidence is the mean over the kept fragments (§7.3).
+    An empty (or fully filtered) list gives ``("", 0.0)`` (§11).
     """
     fragments = []
     for bbox, text, conf in results:
+        if geometry is not None and not geometry.keeps(bbox):
+            continue
         left = min(float(pt[0]) for pt in bbox)
         fragments.append((left, str(text), float(conf)))
     if not fragments:
@@ -151,31 +229,67 @@ def merge_fragments(results: Sequence[Any]) -> Tuple[str, float]:
     return text, min(max(conf, 0.0), 1.0)
 
 
-def recognize_row(row_gray: np.ndarray, ocr: Any,
-                  cfg: RecognizerConfig) -> Tuple[str, float]:
+def row_allowlist(layout: str, row_index: int, cfg: RecognizerConfig) -> str:
+    """Characters EasyOCR may output for one row (separators never included).
+
+    The number row of a two-row plate is 100% digits, so letters are excluded
+    there; every other row may use the whole plate alphabet.
+    """
+    base = cfg.engine_allowlist
+    if layout == LAYOUT_TWO_ROW and row_index == 1:
+        return "".join(c for c in base if c.isdigit())
+    return base
+
+
+def prepare_row(row_gray: np.ndarray, cfg: RecognizerConfig) -> np.ndarray:
+    """Resize to `cfg.row_height` and add white padding, so characters at the
+    cut edges of `split_rows` are not clipped by the detector."""
+    row = resize_keep_ratio(row_gray, cfg.row_height)
+    return pad_border(row, cfg.border_pad, _WHITE)
+
+
+def recognize_row(row_gray: np.ndarray, ocr: Any, cfg: RecognizerConfig,
+                  allowlist: Optional[str] = None) -> Tuple[str, float]:
     """Read one physical row: resize, pad, OCR, filter (engine "recognize").
 
-    Uses ``Reader.recognize`` (recognition only, D4; takes a 2-D gray image): the row is already one
-    known text line, so EasyOCR's CRAFT detector is skipped. ``allowlist``
-    restricts decoding to the plate alphabet from the config.
+    Uses ``Reader.recognize`` (recognition only, D4; takes a 2-D gray image):
+    the row is one known text line, so EasyOCR's CRAFT detector is skipped.
     """
-    row = resize_keep_ratio(row_gray, cfg.row_height)
-    row = pad_border(row, cfg.border_pad, _WHITE)
-    results = ocr.recognize(row, allowlist=cfg.alphabet, detail=1)   # 2-D gray
+    allow = cfg.engine_allowlist if allowlist is None else allowlist
+    row = prepare_row(row_gray, cfg)
+    results = ocr.recognize(row, allowlist=allow, detail=1)
     text, conf = merge_fragments(results)
-    return keep_only(text.upper(), cfg.alphabet), conf
+    return keep_only(text.upper(), allow), conf
 
 
-def readtext_row(row_gray: np.ndarray, ocr: Any,
-                 cfg: RecognizerConfig) -> Tuple[str, float]:
+def readtext_row(row_gray: np.ndarray, ocr: Any, cfg: RecognizerConfig,
+                 allowlist: Optional[str] = None,
+                 extra_params: Optional[Dict[str, float]] = None) -> Tuple[str, float]:
     """Read one row with EasyOCR's detector + recognizer (engine "readtext").
 
-    The row is passed as is (2-D gray): the detector finds the text box itself,
-    which also drops most of the empty margin and frame around the characters.
+    The row is resized and padded first (`prepare_row`). `readtext` is tuned
+    with `cfg.readtext_params` (`extra_params` override them, used by the empty
+    head-row retry), and boxes that are clearly not characters (see
+    `FragmentFilter`) are dropped before the text is merged.
     """
-    results = ocr.readtext(row_gray, allowlist=cfg.alphabet, detail=1)
-    text, conf = merge_fragments(results)
-    return keep_only(text.upper(), cfg.alphabet), conf
+    allow = cfg.engine_allowlist if allowlist is None else allowlist
+    row = prepare_row(row_gray, cfg)
+    height, width = row.shape[:2]
+    geometry = FragmentFilter(
+        ref_height=float(cfg.row_height),
+        left=float(cfg.border_pad), right=float(width - cfg.border_pad),
+        min_height_ratio=cfg.frag_min_height_ratio,
+        edge_min_aspect=cfg.frag_edge_min_aspect,
+        min_area_ratio=cfg.frag_min_area_ratio,
+        ref_area=float(height * width),
+        edge_center_frac=cfg.frag_edge_center_frac,
+        image_width=float(width))
+    params = dict(cfg.readtext_params)
+    if extra_params:
+        params.update(extra_params)
+    results = ocr.readtext(row, allowlist=allow, detail=1, **params)
+    text, conf = merge_fragments(results, geometry)
+    return keep_only(text.upper(), allow), conf
 
 
 # ---------------------------------------------------------------- variants
@@ -185,25 +299,39 @@ def sharpness(img: np.ndarray) -> float:
     return float(cv2.Laplacian(gray, cv2.CV_64F).var())
 
 
-def remove_frame(row: np.ndarray) -> np.ndarray:
+def remove_frame(row: np.ndarray,
+                 max_removed_frac: Optional[float] = None) -> np.ndarray:
     """Whiten plate-frame strokes so they are not read as characters.
 
     Frame lines show up as extra leading/trailing '1' (e.g. '121901' for
     '219.01'). Removed: thin, tall ink components touching the left/right edge,
-    and wide ones touching the top/bottom edge. Input is not modified.
+    and wide ones touching the top/bottom edge. With `max_removed_frac` the
+    removal stops before more than that share of the row's ink is erased
+    (smallest components first), so a row is never wiped to empty. Input is
+    not modified.
     """
     h, w = row.shape
     _, ink = cv2.threshold(row, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
     n, labels, stats, _ = cv2.connectedComponentsWithStats(ink, connectivity=8)
     out = row.copy()
     m = _FRAME_EDGE_PX
+    doomed = []                                   # (area, label)
     for i in range(1, n):
-        x, y, cw, ch, _ = stats[i]
+        x, y, cw, ch, area = stats[i]
         side = ((x <= m or x + cw >= w - m)
                 and cw < _FRAME_SIDE_MAX_W * w and ch >= _FRAME_SIDE_MIN_H * h)
         long_ = (y <= m or y + ch >= h - m) and cw >= _FRAME_LONG_MIN_W * w
         if side or long_:
-            out[labels == i] = _WHITE
+            doomed.append((int(area), i))
+    budget = None
+    if max_removed_frac is not None:
+        budget = max_removed_frac * float(np.count_nonzero(ink))
+    removed = 0
+    for area, i in sorted(doomed):
+        if budget is not None and removed + area > budget:
+            break
+        out[labels == i] = _WHITE
+        removed += area
     return out
 
 
@@ -277,6 +405,30 @@ def length_penalty(rows: Sequence[str], layout: str,
 
 
 # ---------------------------------------------------------------- candidates
+def series_letters(cfg: RecognizerConfig) -> str:
+    """Series letters = the letters of the OCR alphabet (same set as Stage 4)."""
+    return "".join(c for c in cfg.alphabet if c.isalpha())
+
+
+def structure_ok(rows: Sequence[str], layout: str, cfg: RecognizerConfig) -> bool:
+    """Do the rows have the shape of a Vietnamese plate?
+
+    two_row: row 1 starts with 2 digits + a series letter, row 2 is all digits.
+    one_row: the single row starts with 2 digits + a series letter and the rest
+    is letters/digits. Says nothing about length (see `length_penalty`).
+    """
+    letters = series_letters(cfg)
+    if not letters:
+        return False
+    clean = [strip_separators(r) for r in rows]
+    head = r"\d{2}[" + re.escape(letters) + "]"
+    if layout == LAYOUT_TWO_ROW:
+        return (len(clean) == 2 and re.match("^" + head, clean[0]) is not None
+                and re.fullmatch(r"\d+", clean[1]) is not None)
+    return (len(clean) == 1 and re.fullmatch(
+        head + "[" + re.escape(letters) + "0-9]*", clean[0]) is not None)
+
+
 @dataclass
 class Candidate:
     """One complete reading of the plate with one preprocessing variant."""
@@ -284,41 +436,65 @@ class Candidate:
     rows: List[str]
     confs: List[float]
     penalty: int                 # length_penalty; 0 = plausible plate
+    structure: bool = False      # structure_ok: rows look like a plate
 
     @property
     def mean_conf(self) -> float:
         return sum(self.confs) / len(self.confs) if self.confs else 0.0
 
 
-def select_candidate(candidates: Sequence[Candidate]) -> Candidate:
-    """Fewest length violations, then highest mean confidence, then earliest."""
+def candidate_score(c: Candidate, cfg: RecognizerConfig) -> float:
+    """Lower is better: length violations cost, confidence and plate-like
+    structure help. Weights come from the config (`scoring`)."""
+    bonus = cfg.structure_bonus if c.structure else 0.0
+    return cfg.penalty_weight * c.penalty - c.mean_conf - bonus
+
+
+def select_candidate(candidates: Sequence[Candidate],
+                     cfg: Optional[RecognizerConfig] = None) -> Candidate:
+    """Candidate with the lowest `candidate_score`; ties go to the earliest."""
     if not candidates:
         raise ValueError("no candidates to choose from")
-    return min(candidates, key=lambda c: (c.penalty, -c.mean_conf))
+    cfg = cfg if cfg is not None else RecognizerConfig()
+    return min(candidates, key=lambda c: candidate_score(c, cfg))
 
 
-def _read_rows(row: np.ndarray, ocr: Any, cfg: RecognizerConfig) -> Tuple[str, float]:
+def _read_row(row: np.ndarray, ocr: Any, cfg: RecognizerConfig,
+              allowlist: str,
+              extra_params: Optional[Dict[str, float]] = None) -> Tuple[str, float]:
     if cfg.engine == "readtext":
-        return readtext_row(row, ocr, cfg)
-    return recognize_row(row, ocr, cfg)
+        return readtext_row(row, ocr, cfg, allowlist, extra_params)
+    return recognize_row(row, ocr, cfg, allowlist)
 
 
 def read_variant(gray: np.ndarray, layout: str, variant: str, ocr: Any,
                  cfg: RecognizerConfig) -> Candidate:
-    """Read the plate with one preprocessing variant."""
+    """Read the plate with one preprocessing variant.
+
+    Steps: cut the side margins (outer border) -> optional deskew -> split rows
+    -> optional capped frame removal -> OCR. An empty head row of a two-row
+    plate is retried once with the more sensitive `readtext_retry_params`.
+    """
     if variant not in _VARIANT_FLAGS:
         raise ValueError(f"unknown variant {variant!r}; choose from {VARIANTS}")
     do_deskew, do_clean = _VARIANT_FLAGS[variant]
-    img = deskew(gray, cfg) if do_deskew else gray
+    img = crop_side_margins(gray, cfg.side_crop_frac)
+    img = deskew(img, cfg) if do_deskew else img
     texts: List[str] = []
     confs: List[float] = []
-    for row in split_rows(img, layout):
+    for index, row in enumerate(split_rows(img, layout)):
+        head_of_square = layout == LAYOUT_TWO_ROW and index == 0
         if do_clean:
-            row = remove_frame(row)
-        text, conf = _read_rows(row, ocr, cfg)
+            row = remove_frame(
+                row, cfg.frame_max_removed_frac if head_of_square else None)
+        allow = row_allowlist(layout, index, cfg)
+        text, conf = _read_row(row, ocr, cfg, allow)
+        if not text and head_of_square and cfg.engine == "readtext":
+            text, conf = _read_row(row, ocr, cfg, allow, cfg.readtext_retry_params)
         texts.append(text)
         confs.append(conf)
-    return Candidate(variant, texts, confs, length_penalty(texts, layout, cfg))
+    return Candidate(variant, texts, confs, length_penalty(texts, layout, cfg),
+                     structure_ok(texts, layout, cfg))
 
 
 def _check_inputs(plate: PlateImage, ocr: Any, cfg: RecognizerConfig) -> None:
@@ -354,5 +530,62 @@ def read_plate(plate: PlateImage, ocr: Any, cfg: RecognizerConfig) -> RawText:
     n_rows = 2 if plate.layout == LAYOUT_TWO_ROW else 1
     if cfg.min_sharpness > 0 and sharpness(plate.rect) < cfg.min_sharpness:
         return RawText(rows=[""] * n_rows, row_conf=[0.0] * n_rows)
-    best = select_candidate(read_candidates(plate, ocr, cfg))
+    best = select_candidate(read_candidates(plate, ocr, cfg), cfg)
     return RawText(rows=best.rows, row_conf=best.confs)
+
+
+# ---------------------------------------------------------------- quality gate 2
+def plate_format_ok(rows: Sequence[str], rcfg: RecognizerConfig) -> bool:
+    """[2 digits][1-2 series][4-5 digits], separators dropped.
+
+    Two rows are checked row by row (head row / number row), so the row break
+    decides where the series ends ('59X1'+'123' is NOT '59X'+'1123'); a single
+    row is checked as a whole. A shape check only (no character correction, that
+    is Stage 4's job). Series letters are the letters of the OCR alphabet; the
+    2nd series char may be a digit (59X1). The digit count comes from `number_len`.
+    """
+    letters = re.escape(series_letters(rcfg))
+    if not letters:
+        return False
+    lo, hi = rcfg.number_len
+    head = r"\d{2}[" + letters + r"](?:[" + letters + r"0-9])?"
+    number = r"\d{" + f"{lo},{hi}" + "}"
+    clean = [strip_separators(r) for r in rows]
+    if len(clean) == 2:
+        return (re.fullmatch(head, clean[0]) is not None
+                and re.fullmatch(number, clean[1]) is not None)
+    if len(clean) == 1:
+        return re.fullmatch(head + number, clean[0]) is not None
+    return False
+
+
+def check_ocr_quality(raw: RawText, layout: str, rcfg: RecognizerConfig,
+                      qcfg: QualityConfig) -> QualityResult:
+    """Gate 2: is this OCR result complete and confident enough to keep?
+
+    Reports the FIRST failing check:
+      bad_length     rows not within head_len / number_len (7-9 characters in
+                     total once '-' and '.' are dropped); an empty read lands here
+      bad_format     does not look like [2 digits][1-2 series][4-5 digits]
+                     (only when `check_format`; set it False to leave format
+                     repair to Stage 4, e.g. '3OA' -> '30A')
+      low_mean_conf  mean row confidence < `min_mean_conf`
+      low_char_conf  weakest row confidence < `min_char_conf`
+    The rows themselves are never modified; the caller decides what to do.
+    """
+    joined = "".join(strip_separators(r) for r in raw.rows)
+    confs = list(raw.row_conf) or [0.0]
+    mean_conf = sum(confs) / len(confs)
+    metrics = {"chars": float(len(joined)), "mean_conf": mean_conf,
+               "min_conf": min(confs)}
+    if not qcfg.enabled:
+        return QualityResult(True, "", metrics)
+    if not joined or length_penalty(raw.rows, layout, rcfg) != 0:
+        return QualityResult(False, REASON_BAD_LENGTH, metrics)
+    if qcfg.check_format and not plate_format_ok(raw.rows, rcfg):
+        return QualityResult(False, REASON_BAD_FORMAT, metrics)
+    if mean_conf < qcfg.min_mean_conf:
+        return QualityResult(False, REASON_LOW_MEAN_CONF, metrics)
+    if min(confs) < qcfg.min_char_conf:
+        return QualityResult(False, REASON_LOW_CHAR_CONF, metrics)
+    return QualityResult(True, "", metrics)
