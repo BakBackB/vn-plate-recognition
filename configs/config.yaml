@@ -57,6 +57,7 @@ postprocess:
   series_letters: "ABCDEFGHKLMNPRSTUVXYZ"
   province_codes: configs/province_codes.json
   min_confidence: 0.50
+  number_len: [4, 5]
 
 # (addition) Quality gates. Gate 1 (preprocess.check_plate_quality) runs on the
 # detected plate before Stage 2/3; gate 2 (recognizer.check_ocr_quality) runs on

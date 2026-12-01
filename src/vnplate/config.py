@@ -150,6 +150,7 @@ class PostprocessConfig:
     series_letters: str = "ABCDEFGHKLMNPRSTUVXYZ"
     province_codes: FrozenSet[str] = frozenset()   # loaded from JSON
     min_confidence: float = 0.50
+    number_len: Tuple[int, int] = (4, 5)
 
 
 @dataclass(frozen=True)
@@ -367,12 +368,16 @@ def load_config(path: Optional[Union[str, Path]] = None) -> Config:
         series_letters=str(q["series_letters"]),
         province_codes=_load_provinces(_resolve(q["province_codes"], root)),
         min_confidence=float(q.get("min_confidence", 0.50)),
+        number_len=tuple(int(v) for v in q.get("number_len", PostprocessConfig().number_len)),
     )
 
     quality = _load_quality(raw.get("quality") or {}, detector.class_layouts)
 
     cfg = Config(detector, preprocess, recognizer, postprocess, root, quality)
     _validate(cfg)
+    lo, hi = cfg.postprocess.number_len
+    if not 1 <= lo <= hi:
+        raise ValueError("postprocess.number_len must satisfy 1 <= min <= max")
     return cfg
 
 
